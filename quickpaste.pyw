@@ -1,11 +1,12 @@
 """
-QuickPaste — шаблоны текста по горячей клавише (Windows).
+QuickPaste — text templates by hotkey (Windows).
 
-Запуск:  pip install PySide6   →   двойной клик по quickpaste.pyw
-Горячая клавиша меню по умолчанию: Ctrl+Shift+Space
-У каждого шаблона может быть своя горячая клавиша (вставка сразу, без меню).
-Всё настраивается в редакторе (иконка в трее → двойной клик).
-Данные: %APPDATA%\\QuickPaste\\templates.json
+Run:  pip install PySide6   ->   double-click quickpaste.pyw
+Default menu hotkey: Ctrl+Shift+Space
+Each template can also have its own hotkey (instant paste, no menu).
+Everything is configured in the editor (tray icon -> double-click).
+Interface language: English / Russian (auto-detected, switch in the tray menu).
+Data: %APPDATA%\\QuickPaste\\templates.json
 """
 import sys
 import os
@@ -14,7 +15,8 @@ import ctypes
 from ctypes import wintypes
 
 from PySide6.QtCore import Qt, QThread, Signal, QTimer
-from PySide6.QtGui import QAction, QCursor, QIcon, QPixmap, QPainter, QColor, QFont
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QIcon, QPixmap, QPainter, QColor, QFont
 from PySide6.QtWidgets import (
     QApplication, QMenu, QSystemTrayIcon, QDialog, QListWidget, QListWidgetItem,
     QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout, QHBoxLayout, QLabel,
@@ -22,10 +24,12 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "QuickPaste"
+VERSION = "1.0.2"
+SERVER_NAME = "QuickPaste-single-instance"
 DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
 FILE = os.path.join(DIR, "templates.json")
 DEFAULT_HOTKEY = "ctrl+shift+space"
-# клавиши быстрого выбора в меню (без e и n — они заняты пунктами «Редактировать» и «Новый»)
+# quick-select keys in the menu (no e and n: they are used by "Edit" and "New")
 KEYS = "1234567890abcdfghijklmopqrstuvwxyz"
 
 user32 = ctypes.windll.user32
@@ -41,13 +45,119 @@ user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BO
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
 
-# ---------------------------------------------------------------- хоткеи
+# ---------------------------------------------------------------- translations
+STR = {
+    "en": {
+        "tray_editor": "Templates and hotkeys…",
+        "tray_autostart": "Start with Windows",
+        "tray_language": "Language",
+        "lang_auto": "Auto",
+        "tray_quit": "Quit",
+        "menu_word": "menu",
+        "menu_empty": "(no templates)",
+        "menu_new": "➕  &New from clipboard",
+        "menu_edit": "✏️  &Edit…",
+        "msg_clipboard_empty": "Clipboard is empty.",
+        "msg_added": "Template added.",
+        "msg_hotkey_failed": "Could not register: {names}. The combination is used by "
+                             "another program or is duplicated. Change it in the editor.",
+        "new_title": "New template",
+        "new_label": "Name:",
+        "editor_title": "QuickPaste — templates and hotkeys",
+        "editor_menu_hk": "<b>Hotkey that opens the menu:</b>",
+        "editor_order": "Order = order in the menu (drag to reorder)",
+        "btn_add": "＋ Add",
+        "btn_dup": "Duplicate",
+        "btn_del": "Delete",
+        "lbl_name": "Name",
+        "ph_name": "Name (as shown in the menu)",
+        "lbl_text": "Text",
+        "ph_text": "Template text…",
+        "lbl_tpl_hk": "Template hotkey (pastes instantly, no menu)",
+        "ph_hk": "Click here and press the combination…",
+        "editor_hint": "Changes are saved when you close this window. "
+                       "Backspace in a hotkey field clears it.",
+        "new_tpl_name": "New template",
+        "copy_suffix": " (copy)",
+        "unnamed": "(unnamed)",
+        "default_1_name": "Greeting",
+        "default_1_text": "Hello! Thank you for reaching out.",
+        "default_2_name": "Thank you",
+        "default_2_text": "Thank you so much for your help!",
+    },
+    "ru": {
+        "tray_editor": "Шаблоны и горячие клавиши…",
+        "tray_autostart": "Запускать с Windows",
+        "tray_language": "Язык",
+        "lang_auto": "Авто",
+        "tray_quit": "Выход",
+        "menu_word": "меню",
+        "menu_empty": "(шаблонов нет)",
+        "menu_new": "➕  Новый из буфера обмена (&N)",
+        "menu_edit": "✏️  Редактировать… (&E)",
+        "msg_clipboard_empty": "Буфер обмена пуст.",
+        "msg_added": "Шаблон добавлен.",
+        "msg_hotkey_failed": "Не удалось занять: {names}. Комбинация уже используется "
+                             "другой программой или повторяется. Измените её в редакторе.",
+        "new_title": "Новый шаблон",
+        "new_label": "Название:",
+        "editor_title": "QuickPaste — шаблоны и горячие клавиши",
+        "editor_menu_hk": "<b>Горячая клавиша вызова меню:</b>",
+        "editor_order": "Порядок = порядок в меню (тяните мышью)",
+        "btn_add": "＋ Добавить",
+        "btn_dup": "Дублировать",
+        "btn_del": "Удалить",
+        "lbl_name": "Название",
+        "ph_name": "Название (как в меню)",
+        "lbl_text": "Текст",
+        "ph_text": "Текст шаблона…",
+        "lbl_tpl_hk": "Горячая клавиша шаблона (вставка сразу, без меню)",
+        "ph_hk": "Кликните сюда и нажмите комбинацию…",
+        "editor_hint": "Изменения сохраняются при закрытии окна. "
+                       "Backspace в поле клавиши — очистить.",
+        "new_tpl_name": "Новый шаблон",
+        "copy_suffix": " (копия)",
+        "unnamed": "(без названия)",
+        "default_1_name": "Приветствие",
+        "default_1_text": "Здравствуйте! Спасибо за обращение.",
+        "default_2_name": "Благодарность",
+        "default_2_text": "Большое спасибо за помощь!",
+    },
+}
+
+
+def detect_system_lang():
+    try:
+        lid = kernel32.GetUserDefaultUILanguage()
+        return "ru" if (lid & 0x3FF) == 0x19 else "en"
+    except Exception:
+        return "en"
+
+
+LANG = detect_system_lang()
+
+
+def resolve_lang(code):
+    return code if code in STR else detect_system_lang()
+
+
+def set_lang(code):
+    global LANG
+    LANG = resolve_lang(code)
+
+
+def tr(key, **kw):
+    s = STR[LANG].get(key) or STR["en"][key]
+    return s.format(**kw) if kw else s
+
+
+# ---------------------------------------------------------------- hotkeys
 MODS = {"alt": 0x1, "ctrl": 0x2, "control": 0x2, "shift": 0x4, "win": 0x8}
 NAMED = {"space": 0x20, "enter": 0x0D, "insert": 0x2D, "`": 0xC0}
 
 
 def parse_hotkey(s):
-    """'ctrl+shift+space' -> (mods, vk) или None."""
+    """'ctrl+shift+space' -> (mods, vk) or None."""
     mods, vk = 0, None
     for p in [x.strip().lower() for x in (s or "").split("+") if x.strip()]:
         if p in MODS:
@@ -88,7 +198,7 @@ class HotkeyThread(QThread):
 
     def run(self):
         msg = wintypes.MSG()
-        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)  # создать очередь сообщений
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)  # create the message queue
         self.tid = kernel32.GetCurrentThreadId()
         ok, bad = [], []
         for id_, mods, vk, label in self.items:
@@ -114,9 +224,9 @@ class HotkeyThread(QThread):
         self.wait(2000)
 
 
-# ---------------------------------------------------------------- фокус и вставка
+# ---------------------------------------------------------------- focus and paste
 def force_foreground(hwnd):
-    """Надёжно вернуть фокус в окно hwnd."""
+    """Reliably return focus to the window hwnd."""
     if not hwnd or not user32.IsWindow(hwnd):
         return
     if user32.IsIconic(hwnd):
@@ -140,7 +250,7 @@ def _key(vk, up=False):
 
 
 def send_ctrl_v():
-    # отпустить Alt / Shift / Win, если ещё зажаты
+    # release Alt / Shift / Win if they are still held
     for vk in (0x12, 0x10, 0x5B, 0x5C):
         if user32.GetAsyncKeyState(vk) & 0x8000:
             _key(vk, up=True)
@@ -154,25 +264,26 @@ def modifiers_down():
     return any(user32.GetAsyncKeyState(v) & 0x8000 for v in (0x10, 0x11, 0x12, 0x5B, 0x5C))
 
 
-# ---------------------------------------------------------------- данные
+# ---------------------------------------------------------------- data
+def default_templates():
+    return [
+        {"name": tr("default_1_name"), "text": tr("default_1_text"), "hotkey": ""},
+        {"name": tr("default_2_name"), "text": tr("default_2_text"), "hotkey": ""},
+    ]
+
+
 def load_config():
-    default = {
-        "hotkey": DEFAULT_HOTKEY,
-        "templates": [
-            {"name": "Приветствие", "text": "Здравствуйте! Спасибо за обращение.", "hotkey": ""},
-            {"name": "Благодарность", "text": "Большое спасибо за помощь!", "hotkey": ""},
-        ],
-    }
     try:
         with open(FILE, "r", encoding="utf-8") as f:
             cfg = json.load(f)
         cfg.setdefault("hotkey", DEFAULT_HOTKEY)
         cfg.setdefault("templates", [])
+        cfg.setdefault("language", "auto")
         for t in cfg["templates"]:
             t.setdefault("hotkey", "")
         return cfg
     except Exception:
-        return default
+        return {"hotkey": DEFAULT_HOTKEY, "language": "auto", "templates": default_templates()}
 
 
 def save_config(cfg):
@@ -181,7 +292,7 @@ def save_config(cfg):
         json.dump(cfg, f, ensure_ascii=False, indent=2)
 
 
-# ---------------------------------------------------------------- автозапуск
+# ---------------------------------------------------------------- autostart
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
@@ -217,13 +328,13 @@ def set_autostart(on):
                 pass
 
 
-# ---------------------------------------------------------------- редактор
+# ---------------------------------------------------------------- editor
 class HotkeyEdit(QLineEdit):
-    """Поле: поставьте курсор и нажмите нужную комбинацию. Крестик справа — очистить."""
+    """Click the field and press the combination. The cross on the right clears it."""
 
     def __init__(self):
         super().__init__()
-        self.setPlaceholderText("Кликните сюда и нажмите комбинацию…")
+        self.setPlaceholderText(tr("ph_hk"))
         self.setClearButtonEnabled(True)
         self.setContextMenuPolicy(Qt.NoContextMenu)
 
@@ -243,7 +354,7 @@ class HotkeyEdit(QLineEdit):
             parts.append("alt")
         if mods & Qt.ShiftModifier:
             parts.append("shift")
-        if not parts:  # нужен хотя бы один модификатор
+        if not parts:  # at least one modifier is required
             return
         self.setText("+".join(parts + [name]))
 
@@ -257,48 +368,48 @@ class HotkeyEdit(QLineEdit):
 class Editor(QDialog):
     def __init__(self, menu_hotkey, templates):
         super().__init__()
-        self.setWindowTitle("QuickPaste — шаблоны и горячие клавиши")
+        self.setWindowTitle(tr("editor_title"))
         self.resize(820, 520)
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self._loading = False
 
-        # --- верхняя панель: хоткей меню
+        # --- top bar: menu hotkey
         self.menu_hk = HotkeyEdit()
         self.menu_hk.setText(menu_hotkey)
         top = QHBoxLayout()
-        top.addWidget(QLabel("<b>Горячая клавиша вызова меню:</b>"))
+        top.addWidget(QLabel(tr("editor_menu_hk")))
         top.addWidget(self.menu_hk, 1)
 
-        # --- левая часть: список
+        # --- left: list
         self.list = QListWidget()
         self.list.setDragDropMode(QAbstractItemView.InternalMove)
         self.list.setMinimumWidth(240)
-        b_add = QPushButton("＋ Добавить")
-        b_dup = QPushButton("Дублировать")
-        b_del = QPushButton("Удалить")
+        b_add = QPushButton(tr("btn_add"))
+        b_dup = QPushButton(tr("btn_dup"))
+        b_del = QPushButton(tr("btn_del"))
         b_add.clicked.connect(self.add)
         b_dup.clicked.connect(self.duplicate)
         b_del.clicked.connect(self.delete)
         left = QVBoxLayout()
-        left.addWidget(QLabel("Порядок = порядок в меню (тяните мышью)"))
+        left.addWidget(QLabel(tr("editor_order")))
         left.addWidget(self.list)
         row = QHBoxLayout()
         for b in (b_add, b_dup, b_del):
             row.addWidget(b)
         left.addLayout(row)
 
-        # --- правая часть: поля шаблона
+        # --- right: template fields
         self.name = QLineEdit()
-        self.name.setPlaceholderText("Название (как в меню)")
+        self.name.setPlaceholderText(tr("ph_name"))
         self.text = QPlainTextEdit()
-        self.text.setPlaceholderText("Текст шаблона…")
+        self.text.setPlaceholderText(tr("ph_text"))
         self.hk = HotkeyEdit()
         right = QVBoxLayout()
-        right.addWidget(QLabel("Название"))
+        right.addWidget(QLabel(tr("lbl_name")))
         right.addWidget(self.name)
-        right.addWidget(QLabel("Текст"))
+        right.addWidget(QLabel(tr("lbl_text")))
         right.addWidget(self.text, 1)
-        right.addWidget(QLabel("Горячая клавиша шаблона (вставка сразу, без меню)"))
+        right.addWidget(QLabel(tr("lbl_tpl_hk")))
         right.addWidget(self.hk)
 
         cols = QHBoxLayout()
@@ -308,8 +419,7 @@ class Editor(QDialog):
         root = QVBoxLayout(self)
         root.addLayout(top)
         root.addLayout(cols, 1)
-        hint = QLabel("Изменения сохраняются при закрытии окна. "
-                      "Backspace в поле клавиши — очистить.")
+        hint = QLabel(tr("editor_hint"))
         hint.setStyleSheet("color: gray;")
         root.addWidget(hint)
 
@@ -363,7 +473,7 @@ class Editor(QDialog):
         self._update("hotkey", s)
 
     def add(self):
-        it = self._append({"name": "Новый шаблон", "text": "", "hotkey": ""})
+        it = self._append({"name": tr("new_tpl_name"), "text": "", "hotkey": ""})
         self.list.setCurrentItem(it)
         self.name.setFocus()
         self.name.selectAll()
@@ -372,8 +482,8 @@ class Editor(QDialog):
         it = self.list.currentItem()
         if it:
             d = dict(it.data(Qt.UserRole))
-            d["name"] += " (копия)"
-            d["hotkey"] = ""  # хоткей не дублируем — он должен быть уникальным
+            d["name"] += tr("copy_suffix")
+            d["hotkey"] = ""  # hotkeys must be unique, so do not copy it
             self.list.setCurrentItem(self._append(d))
 
     def delete(self):
@@ -390,14 +500,28 @@ class Editor(QDialog):
             d = self.list.item(i).data(Qt.UserRole)
             if d.get("name", "").strip() or d.get("text", "").strip():
                 out.append({
-                    "name": d.get("name", "").strip() or "(без названия)",
+                    "name": d.get("name", "").strip() or tr("unnamed"),
                     "text": d.get("text", ""),
                     "hotkey": d.get("hotkey", "").strip(),
                 })
         return out
 
 
-# ---------------------------------------------------------------- приложение
+# ---------------------------------------------------------------- single instance
+def notify_running_instance():
+    """If QuickPaste is already running, ask it to open the editor and return True."""
+    sock = QLocalSocket()
+    sock.connectToServer(SERVER_NAME)
+    if sock.waitForConnected(500):
+        sock.write(b"show")
+        sock.flush()
+        sock.waitForBytesWritten(500)
+        sock.disconnectFromServer()
+        return True
+    return False
+
+
+# ---------------------------------------------------------------- application
 def make_icon():
     pm = QPixmap(64, 64)
     pm.fill(Qt.transparent)
@@ -417,24 +541,26 @@ class QuickPaste:
     def __init__(self):
         self.app = QApplication(sys.argv)
         self.app.setQuitOnLastWindowClosed(False)
+
+        # only one copy at a time: a second launch just opens the editor of the first one
+        if notify_running_instance():
+            sys.exit(0)
+        QLocalServer.removeServer(SERVER_NAME)  # clean up a stale socket after a crash
+        self.server = QLocalServer()
+        self.server.listen(SERVER_NAME)
+        self.server.newConnection.connect(self.on_second_launch)
+
         self.cfg = load_config()
+        set_lang(self.cfg.get("language", "auto"))
         self.menu = None
         self.editor = None
         self.thread = None
         self.prev_hwnd = None
         self.hk_texts = {}
+        self.tray_menu = None
 
         self.tray = QSystemTrayIcon(make_icon())
-        tm = QMenu()
-        tm.addAction("Шаблоны и горячие клавиши…").triggered.connect(self.open_editor)
-        self.a_auto = QAction("Запускать с Windows", tm, checkable=True)
-        self.a_auto.setChecked(autostart_enabled())
-        self.a_auto.toggled.connect(set_autostart)
-        tm.addAction(self.a_auto)
-        tm.addSeparator()
-        tm.addAction("Выход").triggered.connect(self.quit)
-        self.tray_menu = tm
-        self.tray.setContextMenu(tm)
+        self.build_tray_menu()
         self.tray.activated.connect(
             lambda r: self.open_editor()
             if r in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None)
@@ -442,7 +568,50 @@ class QuickPaste:
 
         self.start_hotkeys()
 
-    # --- хоткеи
+    def on_second_launch(self):
+        sock = self.server.nextPendingConnection()
+        if sock:
+            sock.close()
+        self.open_editor()
+
+    # --- tray menu
+    def build_tray_menu(self):
+        tm = QMenu()
+        tm.addAction(tr("tray_editor")).triggered.connect(self.open_editor)
+
+        a_auto = QAction(tr("tray_autostart"), tm, checkable=True)
+        a_auto.setChecked(autostart_enabled())
+        a_auto.toggled.connect(set_autostart)
+        tm.addAction(a_auto)
+
+        lang_menu = tm.addMenu(tr("tray_language"))
+        group = QActionGroup(lang_menu)
+        group.setExclusive(True)
+        current = self.cfg.get("language", "auto")
+        for code, label in (("auto", tr("lang_auto")), ("en", "English"), ("ru", "Русский")):
+            a = lang_menu.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(current == code)
+            group.addAction(a)
+            a.triggered.connect(lambda _=False, c=code: self.set_language(c))
+
+        tm.addSeparator()
+        tm.addAction(tr("tray_quit")).triggered.connect(self.quit)
+        self.tray.setContextMenu(tm)
+        self.tray_menu = tm  # keep a reference
+
+    def set_language(self, code):
+        self.cfg["language"] = code
+        save_config(self.cfg)
+        # rebuild after the current menu handler has finished
+        QTimer.singleShot(0, self._apply_language)
+
+    def _apply_language(self):
+        set_lang(self.cfg["language"])
+        self.build_tray_menu()
+        self.start_hotkeys()  # refreshes labels used in warnings and the tooltip
+
+    # --- hotkeys
     def start_hotkeys(self):
         if self.thread:
             self.thread.stop()
@@ -452,7 +621,7 @@ class QuickPaste:
         if not mh:
             self.cfg["hotkey"] = DEFAULT_HOTKEY
             mh = parse_hotkey(DEFAULT_HOTKEY)
-        items.append((1, mh[0], mh[1], f"меню ({pretty(self.cfg['hotkey'])})"))
+        items.append((1, mh[0], mh[1], f"{tr('menu_word')} ({pretty(self.cfg['hotkey'])})"))
         self.hk_texts = {}
         for i, t in enumerate(self.cfg["templates"]):
             p = parse_hotkey(t.get("hotkey", ""))
@@ -464,14 +633,11 @@ class QuickPaste:
         self.thread.pressed.connect(self.on_hotkey)
         self.thread.failed.connect(self.hotkey_failed)
         self.thread.start()
-        self.tray.setToolTip(f"{APP_NAME}: {pretty(self.cfg['hotkey'])}")
+        self.tray.setToolTip(f"{APP_NAME} {VERSION}: {pretty(self.cfg['hotkey'])}")
 
     def hotkey_failed(self, names):
-        self.tray.showMessage(
-            APP_NAME,
-            f"Не удалось занять: {names}. Комбинация уже используется "
-            "другой программой или повторяется. Измените её в редакторе.",
-            QSystemTrayIcon.Warning, 8000)
+        self.tray.showMessage(APP_NAME, tr("msg_hotkey_failed", names=names),
+                              QSystemTrayIcon.Warning, 8000)
 
     def on_hotkey(self, id_):
         if id_ == 1:
@@ -479,17 +645,17 @@ class QuickPaste:
         elif id_ in self.hk_texts:
             self.paste_direct(self.hk_texts[id_])
 
-    # --- меню шаблонов
+    # --- template menu
     def show_menu(self):
         if self.menu is not None and self.menu.isVisible():
             self.menu.close()
             return
-        self.prev_hwnd = user32.GetForegroundWindow()  # куда потом вставлять
+        self.prev_hwnd = user32.GetForegroundWindow()  # where to paste afterwards
         m = QMenu()
         m.setToolTipsVisible(True)
         tpls = self.cfg["templates"]
         if not tpls:
-            m.addAction("(шаблонов нет)").setEnabled(False)
+            m.addAction(tr("menu_empty")).setEnabled(False)
         for i, t in enumerate(tpls):
             name = t["name"].replace("&", "&&")
             label = f"&{KEYS[i]}   {name}" if i < len(KEYS) else name
@@ -500,14 +666,14 @@ class QuickPaste:
             act.setToolTip(tip)
             act.triggered.connect(lambda _=False, txt=t["text"]: self.paste_from_menu(txt))
         m.addSeparator()
-        m.addAction("➕  &Новый из буфера обмена").triggered.connect(self.add_from_clipboard)
-        m.addAction("✏️  Р&едактировать…").triggered.connect(self.open_editor)
+        m.addAction(tr("menu_new")).triggered.connect(self.add_from_clipboard)
+        m.addAction(tr("menu_edit")).triggered.connect(self.open_editor)
         self.menu = m
         m.popup(QCursor.pos())
         user32.SetForegroundWindow(int(m.winId()))
         m.activateWindow()
 
-    # --- вставка
+    # --- paste
     def _set_clipboard(self, text):
         cb = QApplication.clipboard()
         old = cb.text()
@@ -516,7 +682,7 @@ class QuickPaste:
             QTimer.singleShot(1500, lambda: cb.setText(old))
 
     def paste_from_menu(self, text):
-        """Выбор из меню: вернуть фокус в прежнее окно и нажать Ctrl+V."""
+        """Picked from the menu: return focus to the previous window, then Ctrl+V."""
         target = self.prev_hwnd
         self._set_clipboard(text)
 
@@ -527,7 +693,7 @@ class QuickPaste:
         QTimer.singleShot(80, refocus)
 
     def paste_direct(self, text):
-        """Хоткей шаблона: фокус уже в нужном окне; ждём, пока отпустят клавиши."""
+        """Template hotkey: focus is already in the right window; wait for the keys to be released."""
         self._set_clipboard(text)
         tries = [0]
 
@@ -540,23 +706,24 @@ class QuickPaste:
 
         poll()
 
-    # --- редактирование
+    # --- editing
     def add_from_clipboard(self):
         text = QApplication.clipboard().text()
         if not text.strip():
-            self.tray.showMessage(APP_NAME, "Буфер обмена пуст.", QSystemTrayIcon.Information, 2500)
+            self.tray.showMessage(APP_NAME, tr("msg_clipboard_empty"),
+                                  QSystemTrayIcon.Information, 2500)
             return
         first = text.strip().splitlines()[0][:30]
         dlg = QInputDialog()
         dlg.setWindowFlag(Qt.WindowStaysOnTopHint, True)
-        dlg.setWindowTitle("Новый шаблон")
-        dlg.setLabelText("Название:")
+        dlg.setWindowTitle(tr("new_title"))
+        dlg.setLabelText(tr("new_label"))
         dlg.setTextValue(first)
         if dlg.exec() == QInputDialog.Accepted and dlg.textValue().strip():
             self.cfg["templates"].append(
                 {"name": dlg.textValue().strip(), "text": text, "hotkey": ""})
             save_config(self.cfg)
-            self.tray.showMessage(APP_NAME, "Шаблон добавлен.", QSystemTrayIcon.Information, 1500)
+            self.tray.showMessage(APP_NAME, tr("msg_added"), QSystemTrayIcon.Information, 1500)
 
     def open_editor(self):
         if self.editor is not None and self.editor.isVisible():

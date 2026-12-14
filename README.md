@@ -1,49 +1,55 @@
 # QuickPaste
 
-Менеджер шаблонов текста для Windows. Нажимаешь горячую клавишу — у курсора появляется меню шаблонов, выбираешь — текст вставляется туда, где ты печатал.
+A text template manager for Windows. Press a hotkey, a menu of your templates pops up at the cursor, pick one, and the text is pasted right where you were typing.
 
-## Возможности
+Interface languages: **English** and **Russian** (auto-detected from Windows, can be switched in the tray menu). Russian version of this file: [README.ru.md](README.ru.md).
 
-- Меню шаблонов по горячей клавише (по умолчанию `Ctrl+Shift+Space`)
-- Быстрый выбор цифрой/буквой: комбинация → `1` → готово
-- Своя горячая клавиша у каждого шаблона (вставка сразу, без меню)
-- Редактор: добавить, изменить, дублировать, удалить, менять порядок перетаскиванием
-- «Новый из буфера обмена» — сохранить скопированный текст как шаблон за пару секунд
-- Живёт в трее, есть автозапуск с Windows
-- Прежнее содержимое буфера обмена возвращается после вставки
+## Features
 
-## Установка
+- Popup menu of templates triggered by a hotkey (default: `Ctrl+Shift+Space`)
+- Quick selection with a number or letter key: hotkey → `1` → done
+- Optional per-template hotkeys for instant paste, no menu needed
+- Built-in editor: add, edit, duplicate, delete, and reorder templates by dragging
+- "New from clipboard": save whatever you just copied as a template in seconds
+- Lives in the system tray, with optional autostart with Windows
+- Your previous clipboard content is restored after pasting
 
-**Готовый exe:** скачай `QuickPaste.exe` на странице [Releases](../../releases) и запусти.
+## Installation
 
-**Из исходников:**
+**Ready-made exe:** download `QuickPaste.exe` from the [Releases](../../releases) page and run it.
+
+**From source:**
 
 ```
 pip install -r requirements.txt
 pythonw quickpaste.pyw
 ```
 
-**Собрать exe самому:** запусти `build.bat` — результат будет в `dist\QuickPaste.exe`.
+**Build the exe yourself:** run `build.bat`. The result is `dist\QuickPaste.exe`.
 
-## Использование
+## Usage
 
-- Иконка в трее: двойной клик — редактор шаблонов и горячих клавиш, правый клик — автозапуск и выход.
-- В меню у каждого пункта есть клавиша быстрого выбора; `E` — редактор, `N` — новый шаблон из буфера.
-- В редакторе кликни в поле горячей клавиши и нажми нужную комбинацию. Backspace — очистить.
-- Допустимые комбинации: `Ctrl` / `Alt` / `Shift` (минимум одна) + буква, цифра, `F1–F12`, пробел, Enter, Insert, `` ` ``. Комбинации с одним `Alt` лучше не использовать — они могут открывать меню программы.
+- Tray icon: double-click opens the editor for templates and hotkeys; right-click for autostart, language, and quit.
+- In the popup menu every item has a quick-select key. `E` opens the editor, `N` creates a new template from the clipboard.
+- In the editor, click a hotkey field and press the combination you want. Backspace clears it.
+- Allowed combinations: at least one of `Ctrl` / `Alt` / `Shift` plus a letter, digit, `F1`-`F12`, Space, Enter, Insert, or `` ` ``. Avoid combinations with `Alt` alone, as they can activate the menu bar of the target app.
 
-Данные лежат в `%APPDATA%\QuickPaste\templates.json`.
+Data is stored in `%APPDATA%\QuickPaste\templates.json`.
 
-## Известные ограничения
+## Known limitations
 
-- В программах, запущенных от администратора, вставка работает, только если QuickPaste тоже запущен от администратора.
-- Антивирус или SmartScreen могут ругаться на неподписанный exe, собранный PyInstaller. Это ложное срабатывание; при желании собери exe сам через `build.bat`.
+- To paste into apps running as administrator, QuickPaste must also be run as administrator.
+- Antivirus or SmartScreen may flag the unsigned PyInstaller exe. This is a false positive; you can build the exe yourself with `build.bat`.
 
-## Релиз через GitHub Actions
+## Releases via GitHub Actions
 
 ```
-git tag v1.0.0
+git tag v1.0.2
 git push --tags
 ```
 
-Workflow `.github/workflows/build.yml` соберёт `QuickPaste.exe` и приложит его к релизу.
+The workflow in `.github/workflows/build.yml` builds `QuickPaste.exe` and attaches it to the release.
+
+## License
+
+MIT
